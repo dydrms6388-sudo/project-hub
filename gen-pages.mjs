@@ -12,7 +12,7 @@
 //   즉 "커밋된 HTML ≠ 프로덕션 HTML"일 수 있고, placeholder 잔재는 배포 시 제거된다.
 //   내장 9종(salary/dsr/jeonse-loan/yangdo/refinance/age/dday/bmi/pyeong)만 손으로 관리하는 실앱이다.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync } from "node:fs";
-import { GOOGLE_SITE_VERIFICATION, NAVER_SITE_VERIFICATION } from "./site.config.mjs";
+import { GOOGLE_SITE_VERIFICATION, NAVER_SITE_VERIFICATION, HUB_MODE } from "./site.config.mjs";
 import { renderHub } from "./lib/hub.mjs";
 import { iconFor } from "./lib/icons.mjs";
 
@@ -48,6 +48,21 @@ const VERIFY_META = [
   realVerify(NAVER_SITE_VERIFICATION) ? `<meta name="naver-site-verification" content="${NAVER_SITE_VERIFICATION}" />` : "",
 ].filter(Boolean).join("\n  ");
 const SLUG_MAP = JSON.parse(readFileSync("slug-map.json", "utf8"));
+
+// ── 노출 정책(data/offsite-policy.json): 제외·병합·자체 마이크로사이트 ──
+// ONSITE=true 면 "이 도메인에서 실제로 동작하는 도구"만 허브·사이트맵·광고 대상으로 삼는다.
+const POLICY = existsSync("data/offsite-policy.json") ? JSON.parse(readFileSync("data/offsite-policy.json", "utf8")) : {};
+const ONSITE = HUB_MODE !== "all";
+const EXCLUDE_LIVE = new Map((POLICY.exclude || []).map(e => [e.live, e.reason]));
+const MERGE_LIVE = new Map((POLICY.merge || []).map(e => [e.live, e]));
+const MICROSITES = (POLICY.onsiteMicrosites || []).filter(m => existsSync(`${m.slug}/index.html`));
+// 생성기가 만든 랜딩의 표식(본문 cat-note). 손수 관리 페이지에는 없다 → 안전한 고아 판정 기준.
+const GEN_MARK = 'class="cat-note"';
+const stripAds = (h) => h
+  .replace(/\s*<meta name="google-adsense-account"[^>]*>/gi, "")
+  .replace(/\s*<script[^>]*pagead2\.googlesyndication\.com[^>]*><\/script>/gi, "")
+  .replace(/\s*<ins class="adsbygoogle"[\s\S]*?<\/ins>/gi, "")
+  .replace(/\s*<script>\s*\(adsbygoogle[\s\S]*?<\/script>/gi, "");
 
 // ── 내장 도구 9개(현 index.html과 동일) ──
 const BUILTINS = [
@@ -216,24 +231,53 @@ const disclaimerFor = (cat, domain, name) =>
     : "";
 
 const daily = [];
-const seen = new Set();
+const seen = new Set(), seenOld = new Set();
+const pathSeg = live => { try { const seg = new URL(live).pathname.split("/").filter(Boolean).pop(); return seg ? seg.replace(/[^a-z0-9-]/gi, "-").toLowerCase() : ""; } catch { return ""; } };
+const slugRedirects = []; // { from, to } — vercel.json redirects(301)
+const excludedLog = [], mergedLog = [];
 for (const p of projects) {
   if (!p.live || !/^https?:\/\//.test(p.live)) continue;
   // slug 우선순위: projects.json 의 slug > slug-map > live 호스트 추론
-  let s = p.slug || SLUG_MAP[p.live] || slugify(p.live);
-  if (!s) continue;
-  if (RESERVED.has(s)) s = s + "-app";
+  const base = p.slug || SLUG_MAP[p.live] || slugify(p.live);
+  if (!base) continue;
+  let s = RESERVED.has(base) ? base + "-app" : base;
+  // 예전 방식("-x" 덧붙이기) slug — 바뀐 주소를 301로 잇기 위해 계산만 한다.
+  let old = s; while (seenOld.has(old)) old = old + "-x"; seenOld.add(old);
+  // 같은 앱의 하위 경로끼리 충돌하면 "-x" 대신 경로 이름을 붙인다(예: dydrms-goyo-water).
+  if (seen.has(s)) { const seg = pathSeg(p.live); if (seg && !seen.has(`${s}-${seg}`)) s = `${s}-${seg}`; }
   while (seen.has(s)) s = s + "-x";
   seen.add(s);
+  if (EXCLUDE_LIVE.has(p.live)) { excludedLog.push({ slug: s, name: p.name, reason: EXCLUDE_LIVE.get(p.live) }); continue; }
+  if (MERGE_LIVE.has(p.live)) {
+    const m = MERGE_LIVE.get(p.live);
+    for (const from of new Set([s, old])) slugRedirects.push({ from, to: m.to });
+    mergedLog.push({ slug: s, name: p.name, to: m.to });
+    continue;
+  }
+  if (old !== s) slugRedirects.push({ from: old, to: `/${s}/` });
   daily.push({ name: p.name, emoji: p.emoji || "🔧", desc: p.desc || p.name, domain: p.domain || "", live: p.live, slug: s, cat: getCategory(p.domain) });
 }
+// 예전 "-x" 주소가 새 slug 와 겹치면(그 주소에 지금 다른 도구가 있으면) 리다이렉트하지 않는다.
+for (const r of POLICY.extraRedirects || []) slugRedirects.push({ from: r.from, to: r.to });
+const liveSlugs = new Set(daily.map(d => d.slug));
+for (let i = slugRedirects.length - 1; i >= 0; i--) if (liveSlugs.has(slugRedirects[i].from)) slugRedirects.splice(i, 1);
+// 외부 앱 판정: apex 로 이 도메인에서 서빙되지 않으면 외부.
+const isOffsite = d => !APEX_SERVED.has(d.slug);
 
 // ── per-service 랜딩 생성 ──
 let landingCount = 0;
 for (const d of daily) {
   if (APEX_SERVED.has(d.slug)) { if (existsSync(`${d.slug}/index.html`)) rmSync(d.slug, { recursive: true, force: true }); continue; }
-  let related = daily.filter(x => x.cat === d.cat && x.slug !== d.slug).slice(0, 6);
-  if (related.length < 4) related = related.concat(daily.filter(x => x.slug !== d.slug && !related.includes(x)).slice(0, 6 - related.length));
+  let related;
+  if (ONSITE) {
+    // onsite: 외부 앱 랜딩끼리 서로 잇지 않고, 이 도메인에서 동작하는 내장 도구로만 연결한다.
+    const pool = BUILTINS.filter(b => CORE_SLUGS.has(b.slug));
+    const off = [...d.slug].reduce((a, ch) => a + ch.charCodeAt(0), 0) % pool.length;
+    related = [...pool.slice(off), ...pool.slice(0, off)].slice(0, 6).map(b => ({ slug: b.slug, name: b.name, cat: "기본" }));
+  } else {
+    related = daily.filter(x => x.cat === d.cat && x.slug !== d.slug).slice(0, 6);
+    if (related.length < 4) related = related.concat(daily.filter(x => x.slug !== d.slug && !related.includes(x)).slice(0, 6 - related.length));
+  }
   const relHtml = related.map(r => `<a class="rel" href="/${r.slug}/"><span class="rel-ic" aria-hidden="true">${iconFor(r.cat)}</span> ${esc(r.name)}</a>`).join("\n      ");
 
   // ── 사용자용 콘텐츠 조립(고유 콘텐츠 우선, 없으면 정제된 폴백) ──
@@ -335,7 +379,8 @@ for (const d of daily) {
   const jsonld = JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c");
 
   // 핵심 도구만 색인 허용, 나머지는 noindex(링크는 계속 크롤 → follow)
-  const robotsMeta = CORE_SLUGS.has(d.slug)
+  // onsite 모드: 외부 앱으로 내보내는 랜딩은 CORE 여도 색인하지 않는다(apex 전환 후 다시 색인).
+  const robotsMeta = CORE_SLUGS.has(d.slug) && !(ONSITE && isOffsite(d))
     ? `<meta name="robots" content="index,follow,max-image-preview:large" />`
     : `<meta name="robots" content="noindex,follow" />`;
 
@@ -359,7 +404,8 @@ for (const d of daily) {
     .replaceAll("%%OGIMG%%", ogImageFor(d.slug));
 
   mkdirSync(d.slug, { recursive: true });
-  writeFileSync(`${d.slug}/index.html`, html);
+  // onsite: 외부 도메인으로 내보내는 랜딩에는 애드센스 스크립트를 싣지 않는다.
+  writeFileSync(`${d.slug}/index.html`, ONSITE && isOffsite(d) ? stripAds(html) : html);
   landingCount++;
 }
 
@@ -374,6 +420,17 @@ for (const p of projects) {
     removed++;
   }
 }
+// 생성기 표식(GEN_MARK)이 있는데 이번 생성 대상이 아닌 폴더 = 제외·병합·이름 변경으로 남은 옛 랜딩 → 삭제.
+// (손수 관리 폴더에는 표식이 없으므로 건드리지 않는다)
+for (const entry of readdirSync(".", { withFileTypes: true })) {
+  if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+  const n = entry.name, f = `${n}/index.html`;
+  if (validSlugs.has(n) || RESERVED.has(n) || APEX_SERVED.has(n) || !existsSync(f)) continue;
+  if (readFileSync(f, "utf8").includes(GEN_MARK) && readdirSync(n).length === 1) {
+    rmSync(n, { recursive: true, force: true });
+    removed++;
+  }
+}
 
 // ── 허브 index.html (lib/hub.mjs) ──
 const builtinCats = BUILTIN_CATS.map(c => ({
@@ -381,14 +438,20 @@ const builtinCats = BUILTIN_CATS.map(c => ({
   items: c.slugs.map(s => BUILTINS.find(b => b.slug === s)).filter(Boolean)
     .map(b => ({ slug: b.slug, emoji: b.emoji, name: b.name, desc: b.desc, k: b.k })),
 }));
+if (MICROSITES.length) builtinCats.push({
+  title: "🧰 도구 모음", tag: "여러 도구를 한곳에",
+  items: MICROSITES.map(m => ({ slug: m.slug, emoji: m.emoji, name: m.name, desc: m.desc, k: m.k })),
+});
+// onsite: 허브에는 이 도메인에서 동작하는 도구만(외부 앱은 apex 로 옮겨진 것만).
+const hubDaily = ONSITE ? daily.filter(d => !isOffsite(d)) : daily;
 const byCat = {};
-for (const d of daily) (byCat[d.cat] = byCat[d.cat] || []).push(d);
+for (const d of hubDaily) (byCat[d.cat] = byCat[d.cat] || []).push(d);
 const dailyByCat = Object.entries(byCat).sort((a, b) => b[1].length - a[1].length)
   .map(([cat, items]) => ({ cat, items: items.map(d => {
     const intro = CONTENT[d.slug] && CONTENT[d.slug].intro ? CONTENT[d.slug].intro : sanitize(d.desc);
     return { slug: d.slug, emoji: d.emoji, name: d.name, desc: String(intro).replace(/\s+/g, " ").slice(0, 70), domain: d.domain };
   }) }));
-const total = BUILTINS.length + daily.length;
+const total = BUILTINS.length + hubDaily.length + MICROSITES.length;
 const indexHtml = renderHub({ site: SITE, adsense: ADSENSE, verifyMeta: VERIFY_META, total, builtinCats, dailyByCat, coreSlugs: [...CORE_SLUGS] });
 writeFileSync("index.html", indexHtml);
 
@@ -397,7 +460,8 @@ writeFileSync("index.html", indexHtml);
 const urls = [];
 urls.push(`  <url><loc>${SITE}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`);
 for (const b of BUILTINS) if (CORE_SLUGS.has(b.slug)) urls.push(`  <url><loc>${SITE}/${b.slug}/</loc><changefreq>monthly</changefreq><priority>${b.prio}</priority></url>`);
-for (const d of daily) if (CORE_SLUGS.has(d.slug)) urls.push(`  <url><loc>${SITE}/${d.slug}/</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`);
+for (const d of daily) if (CORE_SLUGS.has(d.slug) && !(ONSITE && isOffsite(d))) urls.push(`  <url><loc>${SITE}/${d.slug}/</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`);
+for (const m of MICROSITES) urls.push(`  <url><loc>${SITE}/${m.slug}/</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`);
 for (const p of ["about.html", "privacy.html", "terms.html", "contact.html"]) urls.push(`  <url><loc>${SITE}/${p}</loc><priority>0.3</priority></url>`);
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
 writeFileSync("sitemap.xml", sitemap);
@@ -413,7 +477,15 @@ for (const d of daily.filter(d => APEX_SERVED.has(d.slug))) {
 }
 // buildCommand: Vercel의 네이티브 Git 연동 배포도 매번 이 스크립트를 돌려 산출물을 재생성하게 한다
 // (GH Action 경로가 아니라 네이티브 경로로 배포돼도 stale/placeholder가 나가지 않도록). outputDirectory=루트.
-writeFileSync("vercel.json", JSON.stringify({ buildCommand: "node gen-pages.mjs", outputDirectory: ".", rewrites, headers }, null, 2) + "\n");
+// 병합(동일 기능 → 내장/자체 도구)·slug 변경(-x → 경로 이름)은 301로 잇는다.
+const redirects = [];
+for (const r of slugRedirects) {
+  redirects.push({ source: `/${r.from}`, destination: r.to, permanent: true });
+  redirects.push({ source: `/${r.from}/:path*`, destination: r.to, permanent: true });
+}
+// 빌드 입력(내부 메모가 담긴 원본 데이터·템플릿)은 공개 서빙하지 않는다 → 홈으로 돌림.
+for (const p of ["/projects.json", "/slug-map.json", "/data/offsite-policy.json", "/templates/:path*"]) redirects.push({ source: p, destination: "/", permanent: false });
+writeFileSync("vercel.json", JSON.stringify({ buildCommand: "node gen-pages.mjs", outputDirectory: ".", redirects, rewrites, headers }, null, 2) + "\n");
 
 // ── 내장 9개 정적 페이지에 verification 메타 주입(멱등) ──
 // 기존 google/naver 소유확인 메타는 항상 걷어낸 뒤(플레이스홀더 잔재 제거),
@@ -537,7 +609,8 @@ console.log(`placeholder-verify metas swept (all dirs): ${swept}`);
 console.log(`landing pages: ${landingCount}`);
 console.log(`removed stale slug dirs: ${removed}`);
 console.log(`builtin pages patched(verify): ${patched}`);
-console.log(`hub tools: ${total} (builtin ${BUILTINS.length} + daily ${daily.length})`);
+console.log(`hub tools: ${total} (builtin ${BUILTINS.length} + daily ${hubDaily.length} + microsites ${MICROSITES.length}) [mode=${ONSITE ? "onsite" : "all"}, offsite landings ${daily.length - hubDaily.length}]`);
+console.log(`excluded: ${excludedLog.length} · merged(301): ${mergedLog.length} · slug redirects(301): ${slugRedirects.length}`);
 console.log(`sitemap urls: ${urls.length}`);
 console.log(`skipped (no live): ${projects.length - daily.length}`);
 
@@ -545,7 +618,7 @@ console.log(`skipped (no live): ${projects.length - daily.length}`);
 if (process.argv.includes("--ping")) {
   try {
     const key = readFileSync(".indexnow_key", "utf8").trim();
-    const urlList = [`${SITE}/`, ...BUILTINS.map(b => `${SITE}/${b.slug}/`), ...daily.map(d => `${SITE}/${d.slug}/`)];
+    const urlList = [`${SITE}/`, ...BUILTINS.map(b => `${SITE}/${b.slug}/`), ...hubDaily.map(d => `${SITE}/${d.slug}/`), ...MICROSITES.map(m => `${SITE}/${m.slug}/`)];
     const res = await fetch("https://api.indexnow.org/indexnow", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ host: "tomatoeggcat.com", key, keyLocation: `${SITE}/${key}.txt`, urlList }),

@@ -1,6 +1,138 @@
 {
   "buildCommand": "node gen-pages.mjs",
   "outputDirectory": ".",
+  "redirects": [
+    {
+      "source": "/pyeong-converter-plus",
+      "destination": "/pyeong/",
+      "permanent": true
+    },
+    {
+      "source": "/pyeong-converter-plus/:path*",
+      "destination": "/pyeong/",
+      "permanent": true
+    },
+    {
+      "source": "/dday-hub",
+      "destination": "/dday/",
+      "permanent": true
+    },
+    {
+      "source": "/dday-hub/:path*",
+      "destination": "/dday/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-goyo-x-x",
+      "destination": "/dydrms-goyo-camping/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-goyo-x-x/:path*",
+      "destination": "/dydrms-goyo-camping/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-goyo-x-x-x",
+      "destination": "/dydrms-goyo-headache/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-goyo-x-x-x/:path*",
+      "destination": "/dydrms-goyo-headache/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-healthnote-x-x",
+      "destination": "/dydrms-healthnote-checkup/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-healthnote-x-x/:path*",
+      "destination": "/dydrms-healthnote-checkup/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-lovedday",
+      "destination": "/datelab-kr/tools/anniversary/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-lovedday/:path*",
+      "destination": "/datelab-kr/tools/anniversary/",
+      "permanent": true
+    },
+    {
+      "source": "/naengpa-x",
+      "destination": "/naengpa-kimjang/",
+      "permanent": true
+    },
+    {
+      "source": "/naengpa-x/:path*",
+      "destination": "/naengpa-kimjang/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-ppopgi-x",
+      "destination": "/dydrms-ppopgi-manitto/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-ppopgi-x/:path*",
+      "destination": "/dydrms-ppopgi-manitto/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-goyo-x-x-x-x",
+      "destination": "/dydrms-goyo-hanpa/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-goyo-x-x-x-x/:path*",
+      "destination": "/dydrms-goyo-hanpa/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-healthnote-x-x-x",
+      "destination": "/dydrms-healthnote-flu/",
+      "permanent": true
+    },
+    {
+      "source": "/dydrms-healthnote-x-x-x/:path*",
+      "destination": "/dydrms-healthnote-flu/",
+      "permanent": true
+    },
+    {
+      "source": "/pyeong-converter",
+      "destination": "/pyeong/",
+      "permanent": true
+    },
+    {
+      "source": "/pyeong-converter/:path*",
+      "destination": "/pyeong/",
+      "permanent": true
+    },
+    {
+      "source": "/projects.json",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/slug-map.json",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/data/offsite-policy.json",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/templates/:path*",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/dalian-weekend",

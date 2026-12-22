@@ -40,6 +40,14 @@
 > 서버·DB·유료 AI 키가 필요한 기능(daily 자동발행 cron, 서버 레이트리밋 등)은
 > 이 스택에서 미구현 — 도입하려면 소유자 승인(과금) 필요.
 
+## 애드센스 노출 정책 (onsite 모드, 2026-12)
+- `site.config.mjs` 의 `HUB_MODE`(기본 `onsite`): 허브·사이트맵·광고 스크립트는 **이 도메인에서
+  실제로 동작하는 도구만**(BUILTINS + APEX_SERVED + 자체 마이크로사이트). 외부 `*.vercel.app` 앱
+  랜딩은 생성되지만 noindex + 광고 없음 + 허브 비노출. 되돌리기: `HUB_MODE=all`.
+- `data/offsite-policy.json`: 제외(exclude, live 주소 기준)·병합(merge → 301)·삭제 폴더·허브에 싣는
+  자체 마이크로사이트 목록. 외부 앱을 다시 허브에 올리려면 apex 로 옮겨 `apex-served.json` 에 추가.
+- 생성 후 `node scripts/check-onsite.mjs` 통과 필수(광고+외부링크 동시 존재 0, 제외 잔재 0 등).
+
 ## 개발
 - 로컬 확인: `node gen-pages.mjs` 후 정적 서버로 열기. 테스트 러너 없음.
 - 검증 메타 코드는 `site.config.mjs` / env (`GOOGLE_SITE_VERIFICATION` 등)에서 주입.
