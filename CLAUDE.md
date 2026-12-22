@@ -47,6 +47,11 @@
 - `data/offsite-policy.json`: 제외(exclude, live 주소 기준)·병합(merge → 301)·삭제 폴더·허브에 싣는
   자체 마이크로사이트 목록. 외부 앱을 다시 허브에 올리려면 apex 로 옮겨 `apex-served.json` 에 추가.
 - 생성 후 `node scripts/check-onsite.mjs` 통과 필수(광고+외부링크 동시 존재 0, 제외 잔재 0 등).
+- 외부 앱 서브도메인: `data/subdomain-map.json`(vercel.app 호스트 → 서브도메인, 생성기가 새 호스트만
+  추가·한 번 정하면 고정)과 `data/subdomain-status.json`(워크플로 기록). `.github/workflows/subdomains.yml`
+  이 매시간 40개씩 `<sub>.tomatoeggcat.com` 을 붙이고, 연결이 확인되면 vercel.app → 서브도메인 308 +
+  랜딩 링크 교체 + 재배포. 전제: Cloudflare 와일드카드 CNAME `*` → `cname.vercel-dns.com`(DNS only).
+  제외(exclude) 앱과 apex 서빙 앱은 서브도메인을 받지 않는다.
 
 ## 개발
 - 로컬 확인: `node gen-pages.mjs` 후 정적 서버로 열기. 테스트 러너 없음.

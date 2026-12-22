@@ -264,6 +264,37 @@ for (let i = slugRedirects.length - 1; i >= 0; i--) if (liveSlugs.has(slugRedire
 // 외부 앱 판정: apex 로 이 도메인에서 서빙되지 않으면 외부.
 const isOffsite = d => !APEX_SERVED.has(d.slug);
 
+// ── 서브도메인: 외부 *.vercel.app 앱을 <sub>.tomatoeggcat.com 으로 노출 ──
+// data/subdomain-map.json  : vercel.app 호스트 → 서브도메인 이름(한 번 정하면 고정). 생성기가 새 호스트만 추가.
+// data/subdomain-status.json : scripts/vercel-subdomains.mjs(워크플로)가 기록. state=active 인 것만 링크를 바꾼다.
+// 제외(exclude) 앱은 서브도메인을 받지 않는다(같은 사이트로 취급돼 정책 위험이 그대로 넘어오므로).
+const SUB_MAP_FILE = "data/subdomain-map.json", SUB_STATUS_FILE = "data/subdomain-status.json";
+const SUB_RESERVED = new Set(["www", "api", "mail", "app", "admin", "cdn", "static", "blog", "m", "ftp", "smtp", "ns1", "ns2", "status"]);
+const subMap = existsSync(SUB_MAP_FILE) ? JSON.parse(readFileSync(SUB_MAP_FILE, "utf8")) : {};
+const subStatus = existsSync(SUB_STATUS_FILE) ? JSON.parse(readFileSync(SUB_STATUS_FILE, "utf8")) : {};
+const hostOf = u => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
+{
+  const used = new Set(Object.values(subMap));
+  for (const d of daily) {
+    const h = hostOf(d.live);
+    if (!isOffsite(d) || !h.endsWith(".vercel.app") || subMap[h]) continue;
+    let sub = h.replace(/\.vercel\.app$/, "").replace(/^dydrms-/, "").replace(/[^a-z0-9-]/g, "-").replace(/^-+|-+$/g, "").replace(/-(zero|one|two|three|four|five|six|seven|eight|nine|ten|alpha|beta|gamma|delta|iota|kappa|omega|sigma|theta|zeta|psi|phi|chi|nu|xi|rho|tau|eta|mu|pi)$/, "").slice(0, 50) || "app";
+    if (SUB_RESERVED.has(sub)) sub = sub + "-app";
+    let n = sub, i = 2; while (used.has(n)) n = `${sub}-${i++}`;
+    subMap[h] = n; used.add(n);
+  }
+  const sorted = Object.fromEntries(Object.entries(subMap).sort(([a], [b]) => a.localeCompare(b)));
+  writeFileSync(SUB_MAP_FILE, JSON.stringify(sorted, null, 2) + "\n");
+}
+const SITE_HOST = "tomatoeggcat.com";
+// 사용자에게 보이는 앱 주소: 서브도메인이 연결(active)됐으면 그 주소, 아니면 원래 주소.
+const publicUrl = (live) => {
+  const h = hostOf(live), sub = subMap[h];
+  if (!sub || subStatus[h]?.state !== "active") return live;
+  const u = new URL(live); u.host = `${sub}.${SITE_HOST}`; u.protocol = "https:";
+  return u.toString().replace(/\/$/, live.endsWith("/") ? "/" : "");
+};
+
 // ── per-service 랜딩 생성 ──
 let landingCount = 0;
 for (const d of daily) {
@@ -393,7 +424,7 @@ for (const d of daily) {
     .replaceAll("%%NAME%%", esc(d.name))
     .replaceAll("%%EMOJI%%", d.emoji)
     .replaceAll("%%HEROICON%%", iconFor(d.cat))
-    .replaceAll("%%LIVE%%", esc(d.live))
+    .replaceAll("%%LIVE%%", esc(publicUrl(d.live)))
     .replaceAll("%%CTA%%", esc(ctaText))
     .replaceAll("%%CATEGORY%%", esc(d.cat))
     .replaceAll("%%JSONLD%%", jsonld)
